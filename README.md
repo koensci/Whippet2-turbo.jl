@@ -24,7 +24,7 @@
   * Replaces legacy pooled two-group Beta Monte Carlo testing by default with a multithreaded Beta-Binomial GLM featuring constitutive-event exclusion, Spliced vs. Tandem UTR (`TS`/`TE`) stratified Cox–Reid Empirical Bayes dispersion shrinkage, finite-sample $F$-test LRT p-values, and Benjamini–Hochberg FDR.
   * Reduces real-cohort null false positives **1,886-fold** relative to legacy `Whippet.jl`, supports DESeq2-style covariate formulas (`--design`, `--formula`, `--test`, interactions, continuous predictors), and retains classic `-a`/`-b` and `--legacy` modes.
 * **Critical upstream bug fixes:**
-  * Fixes `--biascorrect` GC-array lookup (`fore`/`back` → `gcfore`/`gcback`) and paired-end mate-2 GC overwrite—cutting real human WTC11 polymorphic PacBio HiFi PSI error by **20%** overall (**-46% on `AA`**, **-33% on `AD`**).
+  * Fixes `--biascorrect` GC-array lookup (`fore`/`back` → `gcfore`/`gcback`) and paired-end mate-2 GC overwrite—cutting real human WTC11 non-constitutive PacBio HiFi PSI error by **20%** overall (**-46% on `AA`**, **-33% on `AD`**).
   * Fixes internal tandem-start (`TS`) indexing and path-to-node PSI reversal in `output_utr`, native raw SRA FASTQ `'N'` parsing ([upstream #135](https://github.com/timbitz/Whippet.jl/issues/135)), short-read (`< 37 nt`) bias bounds, and 500-isoform EM buffer limits.
 
 ### Real Human Long-Read Validation (`LRGASP WTC11`, GRCh38)
@@ -36,10 +36,10 @@ Benchmarked on real human WTC11 paired-end RNA-seq (ENCODE `ENCSR673UKZ` Rep 1, 
 | **GRCh38 Index Build** *(60,649 genes)* | 753.8 s · 0.63 GB disk *(1.80 TiB alloc)* | **28.6 s** · **0.69 GB** disk *(12.8 GiB alloc)* | **26.4× faster**, **144× less alloc** |
 | **WTC11 Rep 1 `quant`** *(91.6M reads)* | 1,467.4 s · 7.00 GB RAM | **82.3 s** (`1.11M/s`) · 9.10 GB RAM | **17.8× faster**, 100% read parity (`24.70M` pairs) |
 | **All Matched Canonical PSI** (`n = 117,719`) | 0.9738 / 0.6631 / 0.0185 | **0.9790 / 0.6825 / 0.0165** | **-11% MAE** |
-| **Polymorphic Canonical PSI** (`n = 13,359`) | 0.9064 / 0.8473 / 0.1023 | **0.9316 / 0.8689 / 0.0821** | **+0.025 $r$**, **-20% MAE** |
-| **Polymorphic `AA` / `AD`** (`n = 1,699` / `1,390`) | `0.8440 / 0.1494` · `0.8567 / 0.1289` | **`0.9247 / 0.0808`** · **`0.9154 / 0.0870`** | **-46% MAE (`AA`)**, **-33% MAE (`AD`)** |
-| **Polymorphic `CE` / `RI`** (`n = 8,704` / `815`) | `0.9121 / 0.0870` · `0.8760 / 0.1109` | **`0.9217 / 0.0783`** · **`0.8996 / 0.0955`** | **-10% MAE (`CE`)**, **-14% MAE (`RI`)** |
-| **Polymorphic Complex ($K_n \ge 2$)** (`n = 7,294`) | 0.9018 / 0.8662 / 0.1017 | **0.9333 / 0.8974 / 0.0780** | **+0.032 $r$**, **-23% MAE** |
+| **Non-Constitutive Canonical PSI** (`n = 13,359`) | 0.9064 / 0.8473 / 0.1023 | **0.9316 / 0.8689 / 0.0821** | **+0.025 $r$**, **-20% MAE** |
+| **Non-Constitutive `AA` / `AD`** (`n = 1,699` / `1,390`) | `0.8440 / 0.1494` · `0.8567 / 0.1289` | **`0.9247 / 0.0808`** · **`0.9154 / 0.0870`** | **-46% MAE (`AA`)**, **-33% MAE (`AD`)** |
+| **Non-Constitutive `CE` / `RI`** (`n = 8,704` / `815`) | `0.9121 / 0.0870` · `0.8760 / 0.1109` | **`0.9217 / 0.0783`** · **`0.8996 / 0.0955`** | **-10% MAE (`CE`)**, **-14% MAE (`RI`)** |
+| **Non-Constitutive Complex ($K_n \ge 2$)** (`n = 7,294`) | 0.9018 / 0.8662 / 0.1017 | **0.9333 / 0.8974 / 0.0780** | **+0.032 $r$**, **-23% MAE** |
 
 *Both versions mapped the exact same `24.70M` read pairs (`53.9%`); the PSI accuracy gains come purely from Whippet2-turbo's `--biascorrect` and event-quantification bug fixes.*
 
