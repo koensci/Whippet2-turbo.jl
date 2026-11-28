@@ -3,9 +3,11 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24519354.svg)](https://doi.org/10.5281/zenodo.24519354)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
-> **Fork Notice:** **Whippet2-turbo** (`whippet2` branch, `v2.0.0-turbo`) is a multithreaded, bug-fixed, and statistically upgraded fork of the `whippet2-julia19-dev` branch of [timbitz/Whippet.jl](https://github.com/timbitz/Whippet.jl). Performance optimizations, upstream bug fixes, and the Beta-Binomial GLM differential splicing engine were developed with **Google Gemini 4 Neon via Google Antigravity**. All original Whippet splice-graph algorithms, architecture, and MIT licensing remain the work of Tim Sterne-Weiler ([Sterne-Weiler et al., *Molecular Cell* 2018](https://doi.org/10.1016/j.molcel.2018.08.018)).
+> **Fork Notice:** **Whippet2-turbo** (`whippet2` branch, `v2.0.0-turbo`) is a multithreaded, bug-fixed, and statistically upgraded fork of the unreleased `whippet2-julia19-dev` branch of [timbitz/Whippet.jl](https://github.com/timbitz/Whippet.jl). Performance optimizations, upstream bug fixes, and the Beta-Binomial GLM differential splicing engine were developed with **Google Gemini 4 Neon via Google Antigravity**. All original Whippet splice-graph algorithms, architecture, and MIT licensing remain the work of Tim Sterne-Weiler ([Sterne-Weiler et al., *Molecular Cell* 2018](https://doi.org/10.1016/j.molcel.2018.08.018)).
 >
-> **Looking for a standalone Rust successor?** See **[Langur](https://github.com/koensci/langur)** ([DOI: 10.5281/zenodo.24615835](https://doi.org/10.5281/zenodo.24615835)) — a ground-up Rust splice-graph engine (~1.4 GB flat RAM, `< 1 ms` memory-mapped index, selective genomic decoys, gapped alignment, native reverse-stranded support, near-Salmon TPMs, and Gibbs `Inf_Var` at complex hubs). Use **Whippet2-turbo** if you need 100% drop-in compatibility with existing Julia 1.9 `.jls` index files, or **Langur** for new human cohorts.
+> **Index Requirement (Migrating from `Whippet.jl` v1.6):** Legacy `Whippet.jl` v1.6 (Julia 1.6) `.jls` indexes are **not** compatible with Whippet2 / Whippet2-turbo (Julia 1.9, `minversion = v"1.7"`). Build a new Julia 1.9 `.jls` index with `whippet-index.jl` (~29 s on GRCh38); only `.jls` indexes already built with Julia 1.9 `whippet2-julia19-dev` can be reused directly.
+>
+> **Looking for a standalone Rust successor?** See **[Langur](https://github.com/koensci/langur)** ([DOI: 10.5281/zenodo.24615835](https://doi.org/10.5281/zenodo.24615835)) — a ground-up Rust splice-graph engine (~1.4 GB flat RAM, `< 1 ms` memory-mapped `.lidx` index, selective genomic decoys, gapped alignment, native reverse-stranded support, near-Salmon TPMs, and Gibbs `Inf_Var` at complex hubs). Use **Whippet2-turbo** if you prefer a Julia 1.9 Whippet workflow or BAM-direct quantification, or **Langur** for new bulk FASTQ cohorts.
 
 ![Whippet Schematic](https://timbitz.github.io/images/Whippet-Fig1.gif)
 
@@ -13,11 +15,11 @@
 
 ## Highlights of Whippet2-turbo
 
-* **18–26× faster quantification (`whippet-quant.jl`) with 100% `.jls` index compatibility:**
-  * Pipelined multithreaded paired-end alignment (`julia -t auto`), zero-copy `FastGraphLib` wrappers, automatic `igzip`/`pigz` streaming, and parallel event quantification—no index rebuild required for existing Julia 1.9 `.jls` files.
+* **18–26× faster quantification (`whippet-quant.jl`):**
+  * Pipelined multithreaded paired-end alignment (`julia -t auto`), zero-copy `FastGraphLib` wrappers, automatic `igzip`/`pigz` streaming, and parallel event quantification (compatible with Julia 1.9 `whippet2-julia19-dev` `.jls` files; requires rebuilding legacy Julia 1.6 v1.6 indexes).
   * Single-load `--batch <manifest.csv|tsv>` cohort mode keeps memory flat across multi-sample cohorts (`9.1–9.9 GB` on GRCh38).
 * **26× faster GRCh38 indexing (`whippet-index.jl`):**
-  * Parallelizes per-chromosome splice-graph construction and eliminates quadratic string allocations (`>140×` lower cumulative allocations) while preserving full `.jls` binary compatibility.
+  * Parallelizes per-chromosome splice-graph construction and eliminates quadratic string allocations (`>140×` lower cumulative allocations) while preserving the Julia 1.9 `whippet2-julia19-dev` `.jls` format.
 * **Covariate-aware Beta-Binomial GLM (`whippet-delta.jl`):**
   * Replaces legacy pooled two-group Beta Monte Carlo testing by default with a multithreaded Beta-Binomial GLM featuring constitutive-event exclusion, Spliced vs. Tandem UTR (`TS`/`TE`) stratified Cox–Reid Empirical Bayes dispersion shrinkage, finite-sample $F$-test LRT p-values, and Benjamini–Hochberg FDR.
   * Reduces real-cohort null false positives **1,886-fold** relative to legacy `Whippet.jl`, supports DESeq2-style covariate formulas (`--design`, `--formula`, `--test`, interactions, continuous predictors), and retains classic `-a`/`-b` and `--legacy` modes.
@@ -108,7 +110,7 @@ julia --project=. -t 4 -e 'cd("test"); include("runtests.jl")'
 
 ### 2) Build an Index (`whippet-index.jl`)
 
-> **Compatibility:** Existing Julia 1.9 `.jls` index files built with `whippet2-julia19-dev` work out of the box — no rebuild needed.
+> **Index Compatibility:** Legacy `Whippet.jl` v1.6 (Julia 1.6) `.jls` index files are **not** compatible and must be rebuilt with `whippet-index.jl` below (~29 s on GRCh38). Only `.jls` files already built with Julia 1.9 `whippet2-julia19-dev` work without rebuilding.
 
 #### a) Annotation (GTF) only index
 Provide a genome FASTA and an Ensembl/GENCODE-style GTF2.2 file (default hg19/mm10 GTFs are included in `anno/`):
@@ -323,7 +325,7 @@ Outputs the original Whippet format (`... SampleCnt_A SampleCnt_B MeanReads_A Me
 
 ## Important Compatibility Note
 
-* **`whippet-quant` indexes:** Uses the exact same `.jls` index format as upstream `whippet2-julia19-dev`. Note that `v2.0.0-turbo` fixes the upstream `TS` path-to-node PSI reversal bug, so `TS` rows intentionally differ from earlier releases (`v2.0.0-fork.1`–`fork.2` and upstream `Whippet.jl`).
+* **`whippet-quant` indexes:** Legacy `Whippet.jl` v1.6 (Julia 1.6) `.jls` indexes are **not** cross-compatible (`minversion = v"1.7"` and Julia serialization changes) and must be rebuilt with `whippet-index.jl`. Whippet2-turbo uses the same `.jls` format as the unreleased Julia 1.9 `whippet2-julia19-dev` branch. Note also that `v2.0.0-turbo` fixes the upstream `TS` path-to-node PSI reversal bug, so `TS` rows intentionally differ from earlier releases (`v2.0.0-fork.1`–`fork.2` and upstream `Whippet.jl`).
 * **Do not mix `.psi.gz` files** generated by Whippet2-turbo with `.psi.gz` files generated by unpatched upstream Whippet in `whippet-delta.jl`, because the `--biascorrect` and internal `TS` node-index bug fixes intentionally change affected event rows/values.
 
 ---
@@ -333,6 +335,21 @@ Outputs the original Whippet format (`... SampleCnt_A SampleCnt_B MeanReads_A Me
 * **High-quality annotations:** Prefer curated annotations (e.g., GENCODE TSL-1/2 for human) and strand-specific BAMs when supplementing indexes to avoid cross-gene artifacts in overlapping loci.
 * **Short reads (~36 nt):** Consider lowering the index k-mer size (e.g., `6` instead of default `9`).
 * **Sashimi plots:** Use `whippet-quant.jl --sam` and convert to BAM with `samtools` to inspect alignments and sashimi plots in IGV.
+
+---
+
+## AI Agent Skill (Claude, Codex, Gemini)
+
+This repository includes a portable Agent Skill at [`.agents/skills/whippet2-turbo/`](.agents/skills/whippet2-turbo/SKILL.md) covering `.jls` indexing, multithreaded `--batch` quantification, strandness caveats, and `whippet-delta.jl` GLM formulas for Claude Code, OpenAI Codex, Gemini CLI / Antigravity, and Cursor:
+
+```bash
+# Auto-discovered inside this repo by Antigravity / Gemini, Codex, and Cursor.
+# To install globally across all projects:
+mkdir -p ~/.agents/skills ~/.claude/skills ~/.gemini/config/skills
+ln -s "$(pwd)/.agents/skills/whippet2-turbo" ~/.agents/skills/whippet2-turbo
+ln -s "$(pwd)/.agents/skills/whippet2-turbo" ~/.claude/skills/whippet2-turbo
+ln -s "$(pwd)/.agents/skills/whippet2-turbo" ~/.gemini/config/skills/whippet2-turbo
+```
 
 ---
 
