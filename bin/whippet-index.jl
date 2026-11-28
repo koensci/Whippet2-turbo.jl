@@ -104,6 +104,8 @@ function main()
 
    println(stderr, "Serializing splice graph index...")
    indexname = hasextension(args["index"], ".jls") ? args["index"] : args["index"] * ".jls"
+   idx_dir = dirname(abspath(indexname))
+   isdir(idx_dir) || mkpath(idx_dir)
    open(indexname, "w") do io
       @timer serialize( io, graphome )
    end

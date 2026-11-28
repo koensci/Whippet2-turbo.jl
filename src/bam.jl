@@ -684,6 +684,8 @@ function process_records!( reader::BAM.Reader,
    exoncount = 0
    try
       for rec in GenomicFeatures.eachoverlap( reader, seqname, range )
+         # Skip unmapped (0x4), secondary (0x100), QC-fail (0x200), PCR duplicate (0x400), supplementary (0x800)
+         (flag(rec) & 0x0f04) != 0 && continue
          # add to exon count if overlaps exon
          if IntervalTrees.hasintersection( exons, leftposition(rec) ) ||
             IntervalTrees.hasintersection( exons, rightposition(rec) )

@@ -618,8 +618,11 @@ function build_design_from_table(design_path::String,
                                  test_spec::String="",
                                  dir::String=".",
                                  file_col::String="file")::DesignSpec
-   df = DataFrame(CSV.File(design_path))
-   fcol_sym = Symbol(file_col)
+   df = DataFrame(CSV.File(design_path; ignoreemptyrows=true))
+   # Strip UTF-8 BOM and accidental surrounding whitespace from column names
+   clean_names = [Symbol(strip(lstrip(String(nm), '\ufeff'))) for nm in names(df)]
+   rename!(df, clean_names)
+   fcol_sym = Symbol(strip(file_col))
    hasproperty(df, fcol_sym) || error("Design table '$design_path' must have a '$file_col' column (use --file-col to specify another column name; available: $(names(df))).")
    ns = nrow(df)
    ns >= 2 || error("Design table must have at least 2 samples.")
@@ -800,15 +803,52 @@ end
 
 const _EMPTY_GLM_RESULT = GLMResult(false, NaN, NaN, NaN, NaN, NaN, NaN, NaN, 0, NaN)
 
+# Numerically condition a non-intercept continuous column so shifted/tiny/huge predictors
+# (e.g. 1e9 + {1..6} or 1e-6 * {1..6}) stay well-conditioned in QR and Fisher scoring while
+# leaving {0, 1} binary dummy columns completely untouched (scale_factor == 1.0).
+function _condition_non_intercept_col(col::Vector{Float64})
+   m = length(col)
+   m == 0 && return col, 1.0
+   is_binary_01 = all(v -> v == 0.0 || v == 1.0, col)
+   is_binary_01 && return col, 1.0
+
+   x0 = col[1]
+   sum_d = 0.0
+   max_abs = 0.0
+   @inbounds for v in col
+      sum_d += v - x0
+      a = abs(v)
+      a > max_abs && (max_abs = a)
+   end
+   mean_d = sum_d / Float64(m)
+   mean_v = x0 + mean_d
+   ss = 0.0
+   @inbounds for v in col
+      diff = (v - x0) - mean_d
+      ss += diff * diff
+   end
+   sd = sqrt(ss / Float64(m))
+   if !isfinite(sd) || sd == 0.0
+      return zeros(Float64, m), 1.0
+   end
+   if max_abs > 10.0 || max_abs < 0.1 || abs(mean_v) > 10.0 * sd
+      inv_sd = 1.0 / sd
+      z = Float64[((v - x0) - mean_d) * inv_sd for v in col]
+      return z, sd
+   end
+   return col, 1.0
+end
+
 # Build full-rank reduced/full sub-matrices for an event after subsetting to `valid_idx`.
-# Always retains column 1 ((Intercept)) first, drops collinear nuisance columns
-# (e.g. a batch level absent in `valid_idx`), and returns `nothing` if the tested
-# contrast itself becomes unidentifiable.
+# Always retains column 1 ((Intercept)) first, conditions ill-scaled continuous columns,
+# drops collinear nuisance columns (e.g. a batch level absent in `valid_idx`), and returns
+# `nothing` if the tested contrast itself becomes unidentifiable.
 function _build_event_matrices(X::Matrix{Float64},
                                valid_idx::Vector{Int},
                                test_cols::Vector{Int})
    m = length(valid_idx)
    p_all = size(X, 2)
+   (m == 0 || p_all == 0) && return nothing
    test_set = Set{Int}(test_cols)
    nuis_cols = [c for c in 1:p_all if !(c in test_set)]
 
@@ -827,12 +867,18 @@ function _build_event_matrices(X::Matrix{Float64},
       return rnk > size(base, 2)
    end
 
+   has_intercept = !isempty(nuis_cols) && nuis_cols[1] == 1 &&
+                   all(r -> abs(X[r, 1] - 1.0) < 1e-12, valid_idx)
+
    # 1. Extract linearly independent nuisance columns in deterministic order (intercept first)
    X0 = zeros(Float64, m, 0)
+   col_scales = Float64[]
    for nc in nuis_cols
-      col = X[valid_idx, nc]
+      raw_col = X[valid_idx, nc]
+      col, sc = (has_intercept && nc > 1) ? _condition_non_intercept_col(raw_col) : (raw_col, 1.0)
       if _adds_rank(X0, col)
          X0 = size(X0, 2) == 0 ? reshape(col, m, 1) : hcat(X0, col)
+         push!(col_scales, sc)
       end
    end
    p0 = size(X0, 2)
@@ -841,10 +887,12 @@ function _build_event_matrices(X::Matrix{Float64},
    keep_test = Int[]
    cur_X = X0
    for tc in test_cols
-      col = X[valid_idx, tc]
+      raw_col = X[valid_idx, tc]
+      col, sc = (has_intercept && tc > 1) ? _condition_non_intercept_col(raw_col) : (raw_col, 1.0)
       if _adds_rank(cur_X, col)
          push!(keep_test, tc)
          cur_X = size(cur_X, 2) == 0 ? reshape(col, m, 1) : hcat(cur_X, col)
+         push!(col_scales, sc)
       end
    end
 
@@ -854,7 +902,7 @@ function _build_event_matrices(X::Matrix{Float64},
    end
 
    # Tested columns sit at the end of cur_X: indices (p0 + 1) : (p0 + length(keep_test))
-   return cur_X, X0, p0, keep_test
+   return cur_X, X0, p0, keep_test, col_scales
 end
 
 # Read all `.psi.gz` files in lockstep, keeping canonical events that pass read/sample filters.
@@ -956,7 +1004,8 @@ function read_psi_cohort(design::DesignSpec;
                   sum_rb += row_reads[s]
                end
             end
-            if na >= min_samp && nb >= min_samp
+            min_s = max(min_samp, 1)
+            if na >= min_s && nb >= min_s
                vidx = Int[]
                vpsi = Float64[]
                vrds = Float64[]
@@ -1017,7 +1066,7 @@ function _test_single_event(ev::GLMEventData,
                             ridge::Float64=1e-4)::GLMResult
    mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
    mats === nothing && return _EMPTY_GLM_RESULT
-   X_full, X_null, p0, keep_test = mats
+   X_full, X_null, p0, keep_test, col_scales = mats
    p_full = size(X_full, 2)
    df = p_full - p0
    df >= 1 || return _EMPTY_GLM_RESULT
@@ -1056,25 +1105,45 @@ function _test_single_event(ev::GLMEventData,
       pval = ccdf(Chisq(df), lrt)
    end
 
-   # Extract coefficient & SE for 1-df tests (first tested column)
+   # Extract coefficient & SE for 1-df tests (unscaled back to original covariate units)
    log_odds = NaN
    se = NaN
    if df == 1
       t_col_pos = p_full
-      log_odds = beta_full[t_col_pos]
+      t_scale = (t_col_pos <= length(col_scales) && isfinite(col_scales[t_col_pos]) && col_scales[t_col_pos] > 0.0) ? col_scales[t_col_pos] : 1.0
+      log_odds = beta_full[t_col_pos] / t_scale
       H_inv_mat = copy(H_full)
       @inbounds for c in 1:p_full
          H_inv_mat[c, c] += (c == 1 ? ridge * 0.01 : ridge)
       end
       ch = cholesky(Symmetric(H_inv_mat); check=false)
+      if !issuccess(ch)
+         H_reg = copy(H_inv_mat)
+         bump = 1e-6
+         for _ in 1:10
+            for c in 1:p_full
+               H_reg[c, c] = H_inv_mat[c, c] + bump
+            end
+            ch2 = cholesky(Symmetric(H_reg); check=false)
+            if issuccess(ch2)
+               ch = ch2
+               break
+            end
+            bump *= 10.0
+         end
+      end
       if issuccess(ch)
          e_vec = zeros(Float64, p_full)
          e_vec[t_col_pos] = 1.0
          v_col = ch \ e_vec
          v_diag = v_col[t_col_pos]
          if v_diag >= 0.0 && isfinite(v_diag)
-            se = sqrt(v_diag)
+            se = sqrt(v_diag) / t_scale
          end
+      end
+      if !isfinite(se)
+         h_diag = max(H_inv_mat[t_col_pos, t_col_pos], ridge)
+         se = (1.0 / sqrt(h_diag)) / t_scale
       end
    end
 
@@ -1171,6 +1240,9 @@ function fit_glm_cohort(events::Vector{GLMEventData},
                         stratify_eb::Bool=true,
                         fixed_phi::Float64=-1.0,
                         ridge::Float64=1e-4)
+   if !isfinite(fixed_phi) || fixed_phi >= 1.0
+      error("fixed_phi must be strictly in (0, 1) (or <= 0 to estimate dispersion from data), got $fixed_phi")
+   end
    nev = length(events)
    results = Vector{GLMResult}(undef, nev)
    nev == 0 && return results, Float64[], (NaN, NaN, 0, nothing)

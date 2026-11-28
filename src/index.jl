@@ -218,7 +218,7 @@ function trans_index!( fhIter, ref::RefSet; kmer=9, version=v"1.7" )
          end
       end
    end
-   if num > 1
+   if num >= 1
       println( stderr, "Building full sg-index from $num genes..." )
       @time fm = FMIndex(twobit_enc_graphs(xgraph, runoffset), 4, r=1, program=:SuffixArrays, mmap=true)
    else

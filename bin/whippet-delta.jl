@@ -120,6 +120,13 @@ function main()
    Random.seed!( args["seed"] )
    dir   = fixpath( args["directory"] )
    outfile = args["out"] * ".diff.gz"
+   outdir = dirname(abspath(outfile))
+   isdir(outdir) || mkpath(outdir)
+
+   fphi = args["fixed-dispersion"]
+   if !isfinite(fphi) || fphi >= 1.0
+      error("--fixed-dispersion must be strictly in (0, 1) (or <= 0 to estimate from data), got $fphi")
+   end
 
    has_design = args["design"] !== nothing
    has_ab     = args["a"] !== nothing || args["b"] !== nothing

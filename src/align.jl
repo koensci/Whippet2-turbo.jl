@@ -45,8 +45,8 @@ end
 
 abstract type UngappedAlignment end
 
-const MatchesInt    = UInt8
-const MismatchInt   = UInt8
+const MatchesInt    = UInt16
+const MismatchInt   = UInt16
 const MismatchFloat = Float32
 
 struct SGAlignScore
@@ -55,8 +55,8 @@ struct SGAlignScore
    mistolerance::MismatchFloat
 end
 
-@inline Base.zero(t::Type{SGAlignScore}) = SGAlignScore(0x0000,zero(MismatchInt),zero(MismatchFloat))
-@inline Base.one(t::Type{SGAlignScore}) = SGAlignScore(0x0001,one(MismatchInt),one(MismatchFloat))
+@inline Base.zero(t::Type{SGAlignScore}) = SGAlignScore(zero(MatchesInt),zero(MismatchInt),zero(MismatchFloat))
+@inline Base.one(t::Type{SGAlignScore}) = SGAlignScore(one(MatchesInt),one(MismatchInt),one(MismatchFloat))
 @inline match(t::Type{SGAlignScore}, val::I) where I <: Integer = SGAlignScore(convert(MatchesInt, val),zero(MismatchInt),zero(MismatchFloat))
 
 const SGAlignNode = SGNodeMeta{NodeInt, SGAlignScore}
@@ -73,7 +73,7 @@ const SGAlignPath = Vector{SGNodeMeta{N, A}} where {N <: NodeNum, A <: Any}
 @inline SGAlignNode(sgn::SGNode) = SGAlignNode(sgn.gene, sgn.node, zero(SGAlignScore))
 @inline Base.push!( v::Vector{SGNodeMeta{N, A}}, sgn::SGNode ) where {N <: NodeNum, A <: Any} = push!( v, SGAlignNode(sgn) )
 
-const ReadLengthInt = UInt8
+const ReadLengthInt = UInt16
 
 mutable struct SGAlignment <: UngappedAlignment
    offset::UInt32
@@ -173,18 +173,19 @@ end
    seed_tol = p.seed_tolerate
    seed_min_q = p.seed_min_qual
    seed_buf = p.seed_buffer
+   minleft = max(1, seed_buf)
    ctry = 1
    if offset_left
       increment = p.seed_inc
       increment_sm = 1
-      curpos = seed_buf
+      curpos = minleft
    else
       increment = -p.seed_inc
       increment_sm = -1
       curpos = readlen - seed_len - seed_buf
    end
    maxright = readlen - seed_len - seed_buf
-   @inbounds while ctry <= p.seed_try && seed_buf <= curpos <= maxright
+   @inbounds while ctry <= p.seed_try && minleft <= curpos <= maxright
       qend = curpos + seed_len - 1
       low_qual = false
       for qidx in curpos:qend
@@ -456,7 +457,7 @@ end
    ksize       = p.kmer_size
    max_mis     = p.mismatches
 
-   passed_edges::Union{Nothing, Vector{UInt8}} = nothing
+   passed_edges::Union{Nothing, Vector{UInt16}} = nothing
    mistol      = mistolerance(align)
 
    push!( align.path, SGAlignNode( geneind, nodeidx, SGAlignScore(init_mat, zero(MismatchInt), zero(MismatchFloat)) ) ) # starting node
@@ -497,9 +498,9 @@ end
          elseif et == EDGETYPE_LR || et == EDGETYPE_LL
             align.path[end] = SGAlignNode( geneind, cur_node, SGAlignScore(cur_mat, cur_mis, cur_mistol) )
             if passed_edges === nothing
-               passed_edges = Vector{UInt8}()
+               passed_edges = Vector{UInt16}()
             end
-            push!(passed_edges, UInt8(length(align.path)))
+            push!(passed_edges, UInt16(length(align.path)))
             nodeidx += 0x01
             cur_node   = nodeidx
             cur_mat    = zero(MatchesInt)
@@ -532,12 +533,12 @@ end
          end
       end
       if eq_dna2_dna4(rseq, ridx, sgseq, sgidx)
-         cur_mat += 0x01
+         cur_mat += one(MatchesInt)
       else
          prob = phred_to_prob( rqual[ridx] )
          @fastmath cur_mistol += prob
          @fastmath mistol += prob
-         cur_mis += 0x01
+         cur_mis += one(MismatchInt)
       end
       ridx  += 1
       sgidx += 1
@@ -608,7 +609,7 @@ end
    ksize       = p.kmer_size
    max_mis     = p.mismatches
 
-   passed_edges::Union{Nothing, Vector{UInt8}} = nothing
+   passed_edges::Union{Nothing, Vector{UInt16}} = nothing
    mistol      = mistolerance(align)
 
    if length(align.path) <= 0 || align.path[1].gene != geneind || align.path[1].node != nodeidx
@@ -656,9 +657,9 @@ end
          elseif et == EDGETYPE_LR || et == EDGETYPE_RR
             align.path[1] = SGAlignNode( cur_gene, cur_node, SGAlignScore(cur_mat, cur_mis, cur_mistol) )
             if passed_edges === nothing
-               passed_edges = Vector{UInt8}()
+               passed_edges = Vector{UInt16}()
             end
-            push!(passed_edges, UInt8(length(align.path) - 1))
+            push!(passed_edges, UInt16(length(align.path) - 1))
             nodeidx -= 0x01
             cur_gene   = geneind
             cur_node   = nodeidx
@@ -693,12 +694,12 @@ end
          end
       end
       if eq_dna2_dna4(rseq, ridx, sgseq, sgidx)
-         cur_mat += 0x01
+         cur_mat += one(MatchesInt)
       else
          prob = phred_to_prob( rqual[ridx] )
          @fastmath cur_mistol += prob
          @fastmath mistol += prob
-         cur_mis += 0x01
+         cur_mis += one(MismatchInt)
       end
       ridx  -= 1
       sgidx -= 1

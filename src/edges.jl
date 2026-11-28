@@ -141,12 +141,14 @@ function build_edges( graphs::Vector{SpliceGraph}, k::Integer )
    for (i,g) in enumerate(graphs)
       for (j,n) in enumerate(g.nodeoffset)
 
+         ni = Int(n)
+         ki = Int(k)
          if is_edge( g.edgetype[j], true ) #&& isvalid( g.seq, (n-k-2):(n-3) ) # left edge
-            lkmer = add_kmer_edge!( left, g.seq, n-k, n-1, true,  SGNode(i,j) )
+            lkmer = add_kmer_edge!( left, g.seq, ni - ki, ni - 1, true,  SGNode(i,j) )
             g.edgeleft[j] = reinterpret(SGKmer{k}, lkmer)
          end
          if is_edge( g.edgetype[j], false ) #&& isvalid( g.seq, n:(n+k-1) )# right edge
-            rkmer = add_kmer_edge!( right, g.seq, n,  n+k-1, false, SGNode(i,j) )
+            rkmer = add_kmer_edge!( right, g.seq, ni,  ni + ki - 1, false, SGNode(i,j) )
             g.edgeright[j] = reinterpret(SGKmer{k}, rkmer)
          end
 

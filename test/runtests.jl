@@ -1004,3 +1004,5 @@ IIIIIIIIIIII
        ## CHECK test.sort.bam, make 
    end
 end
+
+include("stress_edge_cases.jl")

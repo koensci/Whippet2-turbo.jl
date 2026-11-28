@@ -234,12 +234,20 @@ function SpliceGraph( gene::RefGene, genome::SGSequence, k::Int )
 
    # calculate node offsets and pre-allocate full gene sequence in O(N)
    nnodes = length(nodelen)
+   glen = length(genome)
    sizehint!(nodeoffset, nnodes)
    curoffset = CoordInt(1)
    totlen = 0
    @inbounds for i in 1:nnodes
       push!(nodeoffset, curoffset)
       nl = Int(nodelen[i])
+      if nl > 0
+         nc = Int(nodecoord[i])
+         nend = nc + nl - 1
+         if nc < 1 || nend > glen
+            error("FASTA error: gene '$(gene.info.gene)' on '$(gene.info.name)' coordinate range $(nc)..$(nend) exceeds chromosome length $(glen)")
+         end
+      end
       curoffset += CoordInt(nl)
       totlen += nl
    end
@@ -313,6 +321,7 @@ function build_annotated_path( nodecoord::Vector{CoordInt},
    step = strand ? 1 : -1
    @inbounds for i in 1:length(tx.acc)
       rng = searchsorted( nodecoord, tx.acc[i], rev=!strand )
+      isempty(rng) && continue
       ind = last(rng)
       push!( path, ind )
       cur = ind + step

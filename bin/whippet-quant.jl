@@ -132,24 +132,55 @@ function _resolve_batch_input(raw::AbstractString, manifest_dir::AbstractString)
    return p
 end
 
+function _split_manifest_line(line::AbstractString, delim::Char)
+   fields = String[]
+   buf = IOBuffer()
+   in_quotes = false
+   i = firstindex(line)
+   n = lastindex(line)
+   while i <= n
+      c = line[i]
+      if c == '"'
+         if in_quotes && i < n
+            ni = nextind(line, i)
+            if line[ni] == '"'
+               write(buf, '"')
+               i = nextind(line, ni)
+               continue
+            end
+         end
+         in_quotes = !in_quotes
+      elseif c == delim && !in_quotes
+         push!(fields, String(strip(String(take!(buf)))))
+      else
+         write(buf, c)
+      end
+      i = nextind(line, i)
+   end
+   push!(fields, String(strip(String(take!(buf)))))
+   return fields
+end
+
 function parse_batch_manifest(manifest_path::AbstractString)
    mpath = fixpath(String(manifest_path))
    isfile(mpath) || error("Batch manifest file not found: $mpath")
    mdir = dirname(abspath(mpath))
    entries = Tuple{String,String,Union{Nothing,String},String}[]
+   seen_out = Dict{String, Int}()
    delim = nothing
    saw_first = false
 
    open(mpath, "r") do io
       for (line_no, raw_line) in enumerate(eachline(io))
-         line = strip(raw_line)
+         clean_raw = line_no == 1 ? lstrip(raw_line, '\ufeff') : raw_line
+         line = strip(clean_raw)
          if isempty(line) || startswith(line, '#')
             continue
          end
          if delim === nothing
             delim = occursin('\t', line) ? '\t' : ','
          end
-         cols = [String(strip(c)) for c in split(line, delim)]
+         cols = _split_manifest_line(line, delim)
          if !saw_first
             saw_first = true
             if lowercase(cols[1]) in ("sample", "sample_id")
@@ -160,15 +191,25 @@ function parse_batch_manifest(manifest_path::AbstractString)
             error("Manifest line $line_no needs at least 3 columns (sample,r1,out_prefix or sample,r1,r2,out_prefix): $line")
          end
          sname = cols[1]
+         isempty(sname) && error("Manifest line $line_no has an empty sample name.")
          r1 = _resolve_batch_input(cols[2], mdir)
+         isfile(r1) || error("Manifest line $line_no (sample '$sname'): input file not found: $r1")
          if length(cols) >= 4
             r2_raw = cols[3]
             r2 = (isempty(r2_raw) || r2_raw == "-" || uppercase(r2_raw) == "NA") ? nothing : _resolve_batch_input(r2_raw, mdir)
+            if r2 !== nothing && !isfile(r2)
+               error("Manifest line $line_no (sample '$sname'): paired mate file not found: $r2")
+            end
             out_pref = fixpath(cols[4])
          else
             r2 = nothing
             out_pref = fixpath(cols[3])
          end
+         isempty(out_pref) && error("Manifest line $line_no (sample '$sname') has an empty out_prefix.")
+         if haskey(seen_out, out_pref)
+            error("Duplicate out_prefix '$out_pref' in manifest at line $line_no (first seen at line $(seen_out[out_pref])).")
+         end
+         seen_out[out_pref] = line_no
          push!(entries, (sname, r1, r2, out_pref))
       end
    end

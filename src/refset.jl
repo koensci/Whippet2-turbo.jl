@@ -223,7 +223,7 @@ function load_gtf( fh; txbool=true,
       end
    end
 
-   for raw_l in eachline(fh)
+   for (line_no, raw_l) in enumerate(eachline(fh))
       isempty(raw_l) && continue
       l = (!isempty(raw_l) && raw_l[end] == '\r') ? SubString(raw_l, 1, prevind(raw_l, lastindex(raw_l))) : raw_l
       (isempty(l) || l[1] == '#') && continue # ignore comment lines
@@ -246,7 +246,17 @@ function load_gtf( fh; txbool=true,
       strand = SubString(l, t6 + 1, t7 - 1)
       meta   = SubString(l, t8 + 1)
 
+      if isempty(strand) || (strand[1] != '+' && strand[1] != '-')
+         error("ERROR: GTF line $line_no has invalid strand '$strand' (expected '+' or '-').")
+      end
+
       geneid, tranid, support, tag = _extract_gtf_attrs(meta)
+      if geneid == "_" || isempty(geneid)
+         error("ERROR: GTF line $line_no is missing required attribute 'gene_id'.")
+      end
+      if tranid == "_" || isempty(tranid)
+         error("ERROR: GTF line $line_no is missing required attribute 'transcript_id'.")
+      end
 
       # if we observe low transcript support levels, we will warn the user
       # unless we are using gencode system of basic tx for txS and txE and others
@@ -292,12 +302,23 @@ function load_gtf( fh; txbool=true,
          txlen = 0
       end
 
-      sval = parse_coordint(st)
-      eval = parse_coordint(en)
+      s_raw = parse(Int64, st)
+      e_raw = parse(Int64, en)
+      if s_raw < 1
+         error("ERROR: GTF line $line_no exon start coordinate must be >= 1 (1-based GTF), got $s_raw.")
+      end
+      if e_raw < s_raw
+         error("ERROR: GTF line $line_no exon end coordinate ($e_raw) < start coordinate ($s_raw).")
+      end
+      if e_raw > Int64(typemax(CoordInt))
+         error("ERROR: GTF line $line_no exon coordinate $e_raw exceeds maximum $(typemax(CoordInt)).")
+      end
+      sval = CoordInt(s_raw)
+      eval = CoordInt(e_raw)
 
       push!(tranacc, sval)
       push!(trandon, eval)
-      txlen += eval - sval + 1
+      txlen += e_raw - s_raw + 1
 
       insval = IntervalTrees.Interval{CoordInt}(sval, eval)
       ex_tree = get!(CoordTree, gnexons, curgene)
@@ -342,7 +363,7 @@ function load_gtf( fh; txbool=true,
          exoncount = process_records!( get(bamreader), seqname, generange, strand,
                                        gnexons[gene], union(acc_vec, don_vec), bamoneknown,
                                        novelacc, noveldon )
-         exonexpr  = exoncount / (meanleng - 100)
+         exonexpr  = exoncount / max(meanleng - 100.0, 1.0)
 
          # clean up cryptic splice-sites
          minimum_threshold!( novelacc, bamreads, generange )
