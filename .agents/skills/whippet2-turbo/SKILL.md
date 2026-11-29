@@ -9,7 +9,7 @@ description: >-
 
 # Whippet2-turbo Workflow (Julia 1.9)
 
-**Whippet2-turbo** (`v2.0.0-turbo`, `whippet2` branch) is a multithreaded, bug-fixed Julia 1.9 fork of the unreleased `whippet2-julia19-dev` codebase, upgrading `whippet-delta.jl` to a covariate-aware Beta-Binomial GLM with Spliced vs. Tandem UTR (`TS`/`TE`) stratified Empirical Bayes dispersion shrinkage.
+**Whippet2-turbo** (`v2.0.1-turbo`, `whippet2` branch) is a multithreaded, bug-fixed Julia 1.9 fork of the unreleased `whippet2-julia19-dev` codebase, upgrading `whippet-delta.jl` to a covariate-aware Beta-Binomial GLM with Spliced vs. Tandem UTR (`TS`/`TE`) stratified Empirical Bayes dispersion shrinkage.
 
 ## When to Use Whippet2-turbo vs. Langur
 

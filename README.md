@@ -3,7 +3,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24519354.svg)](https://doi.org/10.5281/zenodo.24519354)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
-> **Fork Notice:** **Whippet2-turbo** (`whippet2` branch, `v2.0.0-turbo`) is a multithreaded, bug-fixed, and statistically upgraded fork of the unreleased `whippet2-julia19-dev` branch of [timbitz/Whippet.jl](https://github.com/timbitz/Whippet.jl). Performance optimizations, upstream bug fixes, and the Beta-Binomial GLM differential splicing engine were developed with **Google Gemini 4 Neon via Google Antigravity**. All original Whippet splice-graph algorithms, architecture, and MIT licensing remain the work of Tim Sterne-Weiler ([Sterne-Weiler et al., *Molecular Cell* 2018](https://doi.org/10.1016/j.molcel.2018.08.018)).
+> **Fork Notice:** **Whippet2-turbo** (`whippet2` branch, `v2.0.1-turbo`) is a multithreaded, bug-fixed, and statistically upgraded fork of the unreleased `whippet2-julia19-dev` branch of [timbitz/Whippet.jl](https://github.com/timbitz/Whippet.jl). Performance optimizations, upstream bug fixes, and the Beta-Binomial GLM differential splicing engine were developed with **Google Gemini 4 Neon via Google Antigravity**. All original Whippet splice-graph algorithms, architecture, and MIT licensing remain the work of Tim Sterne-Weiler ([Sterne-Weiler et al., *Molecular Cell* 2018](https://doi.org/10.1016/j.molcel.2018.08.018)).
 >
 > **Index Requirement (Migrating from `Whippet.jl` v1.6):** Legacy `Whippet.jl` v1.6 (Julia 1.6) `.jls` indexes are **not** compatible with Whippet2 / Whippet2-turbo (Julia 1.9, `minversion = v"1.7"`). Build a new Julia 1.9 `.jls` index with `whippet-index.jl` (~29 s on GRCh38); only `.jls` indexes already built with Julia 1.9 `whippet2-julia19-dev` can be reused directly.
 >
@@ -60,7 +60,7 @@ Evaluated on 14 human LCL donors (706.9M reads, imbalanced across two sequencing
 
 ### Microbenchmark vs. Upstream `whippet2-julia19-dev` (50k PE 100 bp reads, 58,806-gene index, `--biascorrect`)
 
-| Stage | Upstream `whippet2` (1T) | `v2.0.0-turbo` (1T) | `v2.0.0-turbo` (8T) | `v2.0.0-turbo` (16T) | Speedup (16T vs Upstream) |
+| Stage | Upstream `whippet2` (1T) | `v2.0.1-turbo` (1T) | `v2.0.1-turbo` (8T) | `v2.0.1-turbo` (16T) | Speedup (16T vs Upstream) |
 |---|---:|---:|---:|---:|---:|
 | `process_paired_reads!` | 978 ms (412.6 MiB) | 453.5 ms (31.5 MiB) | 92.5 ms (51.9 MiB) | **58.8 ms** (71.3 MiB) | **16.6×** (~850k pairs/s) |
 | `process_events` | ~698 ms (67.4 MiB) | 580.1 ms (67.4 MiB) | 86.8 ms (81.9 MiB) | **55.1 ms** (83.5 MiB) | **12.7×** |
@@ -359,4 +359,4 @@ If you use Whippet2-turbo in published work, please cite the original Whippet pa
 
 > Sterne-Weiler T, Weatheritt RJ, Best AJ, Ha KCH, Blencowe BJ. **Efficient and Accurate Quantitative Profiling of Alternative Splicing Patterns of Any Complexity on a Laptop.** *Molecular Cell*. 2018;72(1):187–200.e6. https://doi.org/10.1016/j.molcel.2018.08.018
 >
-> **Whippet2-turbo (`v2.0.0-turbo`):** Multithreaded, bug-fixed, and Beta-Binomial GLM-upgraded fork of `Whippet.jl`. Zenodo: https://doi.org/10.5281/zenodo.24519354
+> **Whippet2-turbo (`v2.0.1-turbo`):** Multithreaded, bug-fixed, and Beta-Binomial GLM-upgraded fork of `Whippet.jl`. Zenodo: https://doi.org/10.5281/zenodo.24519354
