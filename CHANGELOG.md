@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.0.1-turbo
+
+Hardened edge-case handling across `whippet-index.jl`, `whippet-quant.jl`, and `whippet-delta.jl`, added a 704-line adversarial stress-test suite, and bumped version metadata (`Project.toml`, `bin/VERSION`, `README.md`, `.agents/skills/whippet2-turbo/SKILL.md`). Maintains full `.jls` index and `.psi.gz` compatibility with `v2.0.0-turbo`.
+
+### Edge-Case Hardening & Bug Fixes
+* **Alignment & long-read safety (`src/align.jl`, `src/edges.jl`):**
+  * Widened `MatchesInt`, `MismatchInt`, `ReadLengthInt`, and `passed_edges` from `UInt8` to `UInt16`, preventing integer overflow on reads $> 255\text{ bp}$ (e.g., 300 bp Illumina or synthetic long reads).
+  * Fixed left-seed boundary initialization (`minleft = max(1, seed_buf)`) when `seed_buf == 0`, and prevented `UInt` underflow on short-node k-mer edge extraction in `src/edges.jl`.
+* **GTF/FASTA & BAM indexing validation (`src/refset.jl`, `src/graph.jl`, `src/index.jl`, `src/bam.jl`, `bin/whippet-index.jl`):**
+  * Added explicit GTF validation for invalid strands, missing `gene_id`/`transcript_id` attributes, non-positive/inverted coordinates, and `CoordInt` overflow; guarded short-gene exon-expression denominators (`max(meanleng - 100.0, 1.0)`).
+  * Added chromosome-bounds checking in `SpliceGraph`, empty-range guard in `build_annotated_path`, single-gene index support (`num >= 1`), automatic parent output directory creation, and BAM flag filtering (`0x0f04`: unmapped, secondary, QC-fail, PCR duplicate, supplementary) in `process_records!`.
+* **Batch manifest parsing (`bin/whippet-quant.jl`):**
+  * Added RFC-style quoted CSV/TSV field parsing (`_split_manifest_line`), UTF-8 BOM stripping, missing input FASTQ checks, empty sample/prefix rejection, and duplicate `out_prefix` collision detection.
+* **Differential splicing numerical conditioning (`src/diff_glm.jl`, `bin/whippet-delta.jl`):**
+  * Added automatic continuous covariate centering/scaling (`_condition_non_intercept_col`) in `_build_event_matrices` so shifted or ill-scaled continuous predictors (e.g., $10^9$ or $10^{-6}$ scale) stay well-conditioned in QR and Fisher scoring while leaving `{0, 1}` indicator columns untouched.
+  * Added UTF-8 BOM/whitespace stripping for design table headers (`ignoreemptyrows=true`), strict `--fixed-dispersion` range validation (`(0, 1)`), and automatic output directory creation.
+
+### Testing
+* **Adversarial stress-test suite (`test/stress_edge_cases.jl`, `test/runtests.jl`):** Added 5 comprehensive stress-test groups covering hostile GTF/FASTA & microexons, *TTN*-scale mega-gene topology, hostile `index --bam` records, hostile FASTQs (`>255 bp` reads, multi-member `.gz`, multithreading, `--batch` manifests), and ill-scaled/collinear `delta` GLM designs.
+
+---
+
+## v2.0.0-turbo
+
+First official tagged `Whippet2-turbo` release (incorporating all `v2.0.0-fork.1` through `v2.0.0-fork.3` performance, bug-fix, `--batch`, and stratified Beta-Binomial GLM upgrades) with updated release documentation and real human GRCh38 benchmarks.
+
+### Documentation, Tooling & Release Metadata
+* **Real human GRCh38 benchmarks (`README.md`):** Documented LRGASP WTC11 orthogonal PacBio HiFi long-read validation, Geuvadis 14-donor real-cohort null calibration and `~ center + sex` batch adjustment vs. native `Whippet.jl v1.6.2`, and updated human index speedups (`28.6 s` on M4 Max / `60.6 s` on Linux `x86_64`), adopting "non-constitutive" splicing and `MedARD` (Median ARD) terminology and removing legacy GRCh37 synthetic simulations.
+* **Agent skill & compatibility guidance (`.agents/skills/whippet2-turbo/`, `README.md`, `bin/VERSION`):** Added the `whippet2-turbo` agent skill and reference guide, linked the Rust successor [Langur](https://github.com/koensci/langur), and explicitly documented that legacy `Whippet.jl` v1.6 `.jls` indexes must be rebuilt in Julia 1.9 (`minversion = v"1.7"`).
+
+---
+
 ## v2.0.0-fork.3
 
 Upgraded `whippet-delta.jl` with a multithreaded Beta-Binomial GLM differential splicing engine supporting covariates, Empirical Bayes dispersion shrinkage, and Benjamini–Hochberg FDR (developed using Gemini 4 Neon). Requires zero new Julia dependencies and maintains full `.jls` index and `.psi.gz` compatibility with `v2.0.0-fork.1` and `v2.0.0-fork.2`.
