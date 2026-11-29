@@ -456,6 +456,39 @@ end
          close(psr_f)
          @test tf == 2 && mf == 2
 
+         # Dash-prefixed .fq.gz filename must not trigger CLI flag injection in igzip/pigz
+         fq_dash = _write_multimember_gz(joinpath(tmpdir, "-dash-sample.fq.gz"), [r1_str])
+         q_d = GraphLibQuant{SGAlignSingle, DefaultCounter}(lib)
+         m_d = MultiMapping{SGAlignSingle, DefaultCounter}()
+         psr_d = make_fqparser(fq_dash)
+         md, td, _ = process_reads!(psr_d, p_def, lib, q_d, m_d, DefaultBiasMod())
+         close(psr_d)
+         @test td == 1 && md == 1
+
+         # Issue #79 regression: passed_edges bounds guard when recursive spliced_fwd_extend pops nodes
+         sg79 = SpliceGraph{2}(
+            CoordInt[1, 11, 21, 31],
+            CoordInt[1, 11, 21, 31],
+            CoordInt[10, 10, 10, 10],
+            EdgeType[EDGETYPE_SL, EDGETYPE_LL, EDGETYPE_LL, EDGETYPE_LS, EDGETYPE_RS],
+            SGKmer{2}[SGKmer("AA"), SGKmer("AA"), SGKmer("AA"), SGKmer("AA"), SGKmer("AA")],
+            SGKmer{2}[SGKmer("AA"), SGKmer("AA"), SGKmer("AA"), SGKmer("AA"), SGKmer("AA")],
+            [BitSet([1,2,3,4])], ["tx79"], ExpectedGC[],
+            dna"AAAAAAAAAAACCCCCCCCCGGGGGGGGGGTTTTTTTTTT"
+         )
+         lib79 = FastGraphLib(GraphLib(
+            CoordInt[0], ["g79"], [GeneInfo("g79", "chr0", true)], [40.0],
+            SpliceGraph[sg79], IntervalCollection{SGNodeIsExon}(), build_edges(SpliceGraph[sg79], 2),
+            FMIndex(twobit_enc(sg79.seq), 4, r=1, program=:SuffixArrays, mmap=true),
+            true, 2, false, v"2.0.1"
+         ))
+         r79_str = "@r79\nAAAAAAAAAACACGCACGCGTTTTTTTTTTGGGGGGGGGG\n+\n" * "!"^40 * "\n"
+         r79_rec = FASTQRecord()
+         read!(FASTQ.Reader(IOBuffer(r79_str)), r79_rec)
+         fill!(r79_rec, 33)
+         p79 = AlignParam(10, 2, 2, 4, 0, 5, 1, 5, 1000, 0.05, 0.5, false, false, true, false, false)
+         @test ungapped_fwd_extend(p79, lib79, GeneInt(1), 1, r79_rec, 1) isa SGAlignment
+
          # 4c. Paired-end single-thread vs multi-thread determinism + --biascorrect
          pe_r1 = joinpath(tmpdir, "pe_R1.fq.gz")
          pe_r2 = joinpath(tmpdir, "pe_R2.fq.gz")

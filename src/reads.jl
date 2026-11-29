@@ -64,7 +64,7 @@ function make_fqparser( filename; forcegzip=false )
    if isgzipped( filename ) || forcegzip
       prog = isfile( filename ) ? _fast_gzip_prog() : nothing
       if prog !== nothing
-         cmd = _sh_quote(prog) * " -dc " * _sh_quote(filename)
+         cmd = _sh_quote(prog) * " -dc < " * _sh_quote(filename)
          to_open = BufferedInputStream( _PopenReadStream(cmd), 262144 )
       else
          fopen = open( filename, "r" )

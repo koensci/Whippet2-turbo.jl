@@ -552,15 +552,17 @@ end
    if passed_edges !== nothing
       for c in length(passed_edges):-1:1  #most recent edge first
          cval = Int(passed_edges[c])
+         cval <= length(align.path) || continue
          if matches_range(align.path, cval + 1, length(align.path)) >= ksize + max_mis
             align.isvalid = true
             break
          else
             cur_edge = align.path[cval].node + one(NodeInt)
+            cur_edge <= length(nodeoffset) || continue
             resize!( align.path, cval ) # extension into current node failed
 
             cur_ridx = ridx - (sgidx - Int(nodeoffset[ cur_edge ]))
-            (cur_ridx + ksize - 1) <= readlen || continue
+            (cur_ridx >= 1 && (cur_ridx + ksize - 1) <= readlen) || continue
 
             rkmer_ind = kmer_index_sub(rseq, cur_ridx, cur_ridx + ksize - 1)
             rkmer_ind == 0 && continue
@@ -715,15 +717,17 @@ end
    if passed_edges !== nothing
       for c in length(passed_edges):-1:1  #most recent edge first
          cval = Int(passed_edges[c])
+         cval < length(align.path) || continue
          if matches_range(align.path, 1, length(align.path) - (cval + 1)) >= ksize + max_mis
             align.isvalid = true
             break
          else
             cur_edge = align.path[end-cval].node
+            (1 <= cur_edge <= length(nodeoffset)) || continue
             deleteat!( align.path, 1:(length(align.path)-(cval+1)) ) # extension into current node failed
             cur_ridx  = ridx + (Int(nodeoffset[ cur_edge ]) - sgidx)
             cur_sgidx = Int(nodeoffset[ cur_edge ])
-            (cur_ridx - ksize) > 0 || continue
+            (cur_ridx - ksize >= 1 && cur_ridx - 1 <= readlen) || continue
 
             lkmer_ind = kmer_index_sub(rseq, cur_ridx - ksize, cur_ridx - 1)
             lkmer_ind == 0 && continue
