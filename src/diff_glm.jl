@@ -5,6 +5,309 @@ const _loggamma = Distributions.SpecialFunctions.loggamma
 const _digamma  = Distributions.SpecialFunctions.digamma
 const _trigamma = Distributions.SpecialFunctions.trigamma
 
+@inline function _tetragamma(x::Float64)::Float64
+   (!isfinite(x) || x <= 0.0) && return NaN
+   s = 0.0
+   while x < 8.0
+      s -= 2.0 / (x * x * x)
+      x += 1.0
+   end
+   inv = 1.0 / x
+   inv2 = inv * inv
+   asymp = -inv2 - inv2 * inv - 0.5 * inv2 * inv2 +
+           inv2 * inv2 * inv2 * (1.0 / 6.0 + inv2 * (-1.0 / 6.0 + inv2 * (0.3 - (5.0 / 6.0) * inv2)))
+   return s + asymp
+end
+
+function _trigamma_inverse(y::Float64)::Float64
+   (!isfinite(y) || y <= 0.0) && return NaN
+   y > 1e7 && return 1.0 / sqrt(y)
+   y < 1e-6 && return 1.0 / y
+   x = 0.5 + 1.0 / y
+   for _ in 1:30
+      tri = _trigamma(x)
+      tet = _tetragamma(x)
+      (!isfinite(tri) || !isfinite(tet) || tet == 0.0) && break
+      dif = tri * (1.0 - tri / y) / tet
+      x = max(x + dif, 1e-6)
+      abs(-dif / x) < 1e-12 && break
+   end
+   return x
+end
+
+function _f_dist_median(d1::Float64, d2::Float64)::Float64
+   dist = FDist(d1, d2)
+   lo = 0.0
+   hi = 1.0
+   while ccdf(dist, hi) > 0.5 && hi < 1e6
+      hi *= 2.0
+   end
+   for _ in 1:60
+      mid = 0.5 * (lo + hi)
+      if ccdf(dist, mid) > 0.5
+         lo = mid
+      else
+         hi = mid
+      end
+   end
+   return 0.5 * (lo + hi)
+end
+
+function bb_saturated_loglik(k::AbstractVector{Float64},
+                             r::AbstractVector{Float64},
+                             n::AbstractVector{Float64},
+                             M::Float64)::Float64
+   ll = 0.0
+   lgM = _loggamma(M)
+   @inbounds for j in 1:length(n)
+      nj = n[j]
+      nj <= 0.0 && continue
+      mu = clamp(k[j] / nj, _MU_EPS, 1.0 - _MU_EPS)
+      a = M * mu
+      b = M * (1.0 - mu)
+      ll += _loggamma(k[j] + a) + _loggamma(r[j] + b) - _loggamma(nj + M) +
+            lgM - _loggamma(a) - _loggamma(b)
+   end
+   return ll
+end
+
+function fit_binomial_beta(k::AbstractVector{Float64},
+                           r::AbstractVector{Float64},
+                           n::AbstractVector{Float64},
+                           X::AbstractMatrix{Float64};
+                           ridge::Float64=1e-4)::Vector{Float64}
+   m, p = size(X)
+   beta = zeros(Float64, p)
+   if p >= 1
+      sk = sum(k); sn = sum(n)
+      sn > 0.0 && (beta[1] = _logit(clamp(sk / sn, 1e-4, 1.0 - 1e-4)))
+   end
+   @inline function eval_obj(b::Vector{Float64})::Float64
+      ll = 0.0
+      @inbounds for j in 1:m
+         eta = 0.0
+         for c in 1:p
+            eta += X[j, c] * b[c]
+         end
+         mu = clamp(_logistic(eta), _MU_EPS, 1.0 - _MU_EPS)
+         ll += k[j] * log(mu) + r[j] * log(1.0 - mu)
+      end
+      pv = 0.0
+      @inbounds for c in 1:p
+         lam = c == 1 ? (ridge * 0.01) : ridge
+         pv += 0.5 * lam * b[c] * b[c]
+      end
+      return ll - pv
+   end
+   g = Vector{Float64}(undef, p)
+   H = Matrix{Float64}(undef, p, p)
+   beta_try = Vector{Float64}(undef, p)
+   obj_cur = eval_obj(beta)
+   for _ in 1:20
+      fill!(g, 0.0); fill!(H, 0.0)
+      @inbounds for j in 1:m
+         eta = 0.0
+         for c in 1:p
+            eta += X[j, c] * beta[c]
+         end
+         mu = clamp(_logistic(eta), _MU_EPS, 1.0 - _MU_EPS)
+         sc = k[j] - n[j] * mu
+         wj = max(n[j] * mu * (1.0 - mu), 1e-12)
+         for c in 1:p
+            xjc = X[j, c]
+            g[c] += xjc * sc
+            wx = wj * xjc
+            for d in c:p
+               H[c, d] += wx * X[j, d]
+            end
+         end
+      end
+      @inbounds for c in 1:p
+         lam = c == 1 ? (ridge * 0.01) : ridge
+         g[c] -= lam * beta[c]
+         H[c, c] += lam
+         for d in (c + 1):p
+            H[d, c] = H[c, d]
+         end
+      end
+      ch = cholesky(Symmetric(H); check=false)
+      if !issuccess(ch)
+         H_reg = copy(H); bump = 1e-6
+         for _ in 1:8
+            for c in 1:p
+               H_reg[c, c] = H[c, c] + bump
+            end
+            ch2 = cholesky(Symmetric(H_reg); check=false)
+            if issuccess(ch2)
+               ch = ch2; break
+            end
+            bump *= 10.0
+         end
+      end
+      issuccess(ch) || break
+      step = ch \ g
+      max_step = maximum(abs, step)
+      if max_step > 5.0
+         step .*= (5.0 / max_step)
+      end
+      alpha = 1.0; accepted = false; obj_new = obj_cur
+      for _ in 1:15
+         @inbounds for c in 1:p
+            beta_try[c] = beta[c] + alpha * step[c]
+         end
+         obj_new = eval_obj(beta_try)
+         if isfinite(obj_new) && obj_new >= obj_cur - 1e-10
+            accepted = true; break
+         end
+         alpha *= 0.5
+      end
+      accepted || break
+      max_delta = maximum(c -> abs(beta_try[c] - beta[c]), 1:p)
+      beta .= beta_try
+      obj_cur = obj_new
+      max_delta < 1e-6 && break
+   end
+   mus = Vector{Float64}(undef, m)
+   @inbounds for j in 1:m
+      eta = 0.0
+      for c in 1:p
+         eta += X[j, c] * beta[c]
+      end
+      mus[j] = clamp(_logistic(eta), 1e-4, 1.0 - 1e-4)
+   end
+   return mus
+end
+
+function _robust_huber_linreg(xs::Vector{Float64}, ys::Vector{Float64})::Tuple{Float64, Float64}
+   n = min(length(xs), length(ys))
+   n == 0 && return 0.0, 0.0
+   n < 3 && return Distributions.Statistics.median(ys[1:n]), 0.0
+   mx = sum(xs) / n; my = sum(ys) / n
+   vx = 0.0; cov = 0.0
+   @inbounds for i in 1:n
+      dx = xs[i] - mx
+      vx += dx * dx
+      cov += dx * (ys[i] - my)
+   end
+   if vx < 1e-8 * n
+      return Distributions.Statistics.median(ys), 0.0
+   end
+   b = cov / vx
+   a = my - b * mx
+   abs_res = Vector{Float64}(undef, n)
+   for _ in 1:3
+      @inbounds for i in 1:n
+         abs_res[i] = abs(ys[i] - (a + b * xs[i]))
+      end
+      scale = max(1.4826 * Distributions.Statistics.median(abs_res), 1e-3)
+      c_h = 1.345 * scale
+      sw = 0.0; swx = 0.0; swy = 0.0; swxx = 0.0; swxy = 0.0
+      @inbounds for i in 1:n
+         r = abs_res[i]
+         w = r <= c_h ? 1.0 : (c_h / r)
+         xi = xs[i]; yi = ys[i]
+         sw += w; swx += w * xi; swy += w * yi; swxx += w * xi * xi; swxy += w * xi * yi
+      end
+      det = sw * swxx - swx * swx
+      det <= 1e-12 && break
+      a = (swxx * swy - swx * swxy) / det
+      b = (sw * swxy - swx * swy) / det
+   end
+   return a, b
+end
+
+struct DispersionTrendPrior
+   intercept::Float64
+   slope::Float64
+   med_ln_n::Float64
+   n_used::Int
+end
+
+@inline eval_theta(tr::DispersionTrendPrior, ln_n::Float64)::Float64 =
+   clamp(tr.intercept + tr.slope * ln_n, _THETA_MIN, _THETA_MAX)
+
+function fit_depth_dispersion_trend(ln_ns::Vector{Float64}, thetas::Vector{Float64})::DispersionTrendPrior
+   xs = Float64[]; ys = Float64[]
+   @inbounds for i in 1:length(thetas)
+      if isfinite(ln_ns[i]) && isfinite(thetas[i])
+         push!(xs, ln_ns[i]); push!(ys, thetas[i])
+      end
+   end
+   n = length(xs)
+   if n >= 20
+      med_x = Distributions.Statistics.median(xs)
+      a_raw, b_raw = _robust_huber_linreg(xs, ys)
+      slope = clamp(b_raw, 0.0, 1.2)
+      intercept = abs(slope - b_raw) < 1e-9 ? a_raw :
+                  Distributions.Statistics.median([ys[i] - slope * xs[i] for i in 1:n])
+      return DispersionTrendPrior(intercept, slope, med_x, n)
+   elseif n >= 5
+      return DispersionTrendPrior(clamp(Distributions.Statistics.median(ys), _THETA_MIN, _THETA_MAX),
+                                  0.0, Distributions.Statistics.median(xs), n)
+   else
+      return DispersionTrendPrior(3.0, 0.0, log(50.0), n)
+   end
+end
+
+struct QlDispersionPrior
+   log_s0_intercept::Float64
+   log_s0_slope::Float64
+   df_prior::Float64
+   excess_var::Float64
+   med_ln_n::Float64
+   n_used::Int
+end
+
+@inline eval_s0_sq(ql::QlDispersionPrior, ln_n::Float64)::Float64 =
+   clamp(exp(ql.log_s0_intercept + ql.log_s0_slope * ln_n), 0.05, 20.0)
+
+function fit_ql_dispersion_prior(ln_ns::Vector{Float64},
+                                 s2_vals::Vector{Float64},
+                                 res_dfs::Vector{Int})::QlDispersionPrior
+   max_df = 0
+   @inbounds for i in 1:length(s2_vals)
+      if res_dfs[i] >= 1 && isfinite(s2_vals[i]) && s2_vals[i] > 1e-4 && res_dfs[i] > max_df
+         max_df = res_dfs[i]
+      end
+   end
+   min_df_hi = max(1, floor(Int, 0.75 * max_df))
+   min_ln_n = log(5.0)
+
+   xs = Float64[]; log_s2 = Float64[]; dfs = Float64[]
+   @inbounds for i in 1:length(s2_vals)
+      x = ln_ns[i]; s2 = s2_vals[i]; df = res_dfs[i]
+      if isfinite(x) && x >= min_ln_n && isfinite(s2) && s2 > 1e-4 && df >= min_df_hi
+         push!(xs, x); push!(log_s2, log(s2)); push!(dfs, Float64(df))
+      end
+   end
+   if length(xs) < 20
+      empty!(xs); empty!(log_s2); empty!(dfs)
+      @inbounds for i in 1:length(s2_vals)
+         x = ln_ns[i]; s2 = s2_vals[i]; df = res_dfs[i]
+         if isfinite(x) && isfinite(s2) && s2 > 1e-4 && df >= 1
+            push!(xs, x); push!(log_s2, log(s2)); push!(dfs, Float64(df))
+         end
+      end
+   end
+   n = length(xs)
+   if n >= 20
+      med_x = Distributions.Statistics.median(xs)
+      med_df = max(1.0, Distributions.Statistics.median(dfs))
+      qa_raw, qb_raw = _robust_huber_linreg(xs, log_s2)
+      qb = clamp(qb_raw, -0.5, 0.5)
+      resid = [log_s2[i] - (qa_raw + qb * xs[i]) for i in 1:n]
+      med_r = Distributions.Statistics.median(resid)
+      mad_r = 1.4826 * Distributions.Statistics.median(abs.(resid .- med_r))
+      tg_dres = _trigamma(0.5 * med_df)
+      excess = max(mad_r * mad_r - tg_dres, 1e-4)
+      d0 = clamp(2.0 * _trigamma_inverse(excess), 1.0, 20.0)
+      log_f_med = log(max(_f_dist_median(med_df, d0), 1e-12))
+      return QlDispersionPrior(qa_raw + med_r - log_f_med, qb, d0, excess, med_x, n)
+   else
+      return QlDispersionPrior(0.0, 0.0, 10.0, 0.2, log(50.0), n)
+   end
+end
+
 const _GLM_WHITELIST_EVENTS = Set{String}(["TS", "TE", "AF", "AL", "RI", "CE", "AA", "AD"])
 
 const _THETA_MIN = -4.0   # M = exp(-4)  ≈ 0.0183  (phi ≈ 0.982)
@@ -1059,17 +1362,17 @@ end
 # When `df_denom` is finite (estimated dispersion with residual + EB prior degrees of freedom),
 # uses the finite-sample F-distribution F(df, df_denom) on LRT/df (matching edgeR glmQLFTest /
 # limma empirical Bayes F-test); when `df_denom == Inf` (fixed known dispersion), reduces to Chisq(df).
-function _test_single_event(ev::GLMEventData,
-                            design::DesignSpec,
-                            theta_use::Float64;
-                            df_denom::Float64=Inf,
-                            ridge::Float64=1e-4)::GLMResult
+function _test_single_event_ql(ev::GLMEventData,
+                               design::DesignSpec,
+                               theta_use::Float64;
+                               df_denom::Float64=Inf,
+                               ridge::Float64=1e-4)::Tuple{GLMResult, Float64, Int}
    mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
-   mats === nothing && return _EMPTY_GLM_RESULT
+   mats === nothing && return _EMPTY_GLM_RESULT, NaN, 0
    X_full, X_null, p0, keep_test, col_scales = mats
    p_full = size(X_full, 2)
    df = p_full - p0
-   df >= 1 || return _EMPTY_GLM_RESULT
+   df >= 1 || return _EMPTY_GLM_RESULT, NaN, 0
 
    m = length(ev.valid_idx)
    k = Vector{Float64}(undef, m)
@@ -1084,19 +1387,48 @@ function _test_single_event(ev::GLMEventData,
    M = exp(theta_use)
    phi = 1.0 / (1.0 + M)
 
-   # Fit full model at shrunk M
-   beta_full, ll_full, H_full, _ = fit_bb_beta(k, r, n, X_full, M; ridge=ridge)
-
-   # Fit null model at the same M
+   # Fit nested null model FIRST from a clean cold start to prevent quasi-separation warm-start traps
+   init_full = nothing
    if p0 > 0
-      beta_null_init = beta_full[1:p0]
-      _, ll_null, _, _ = fit_bb_beta(k, r, n, X_null, M; beta_init=beta_null_init, ridge=ridge)
+      beta_null, ll_null, _, _ = fit_bb_beta(k, r, n, X_null, M; ridge=ridge, maxiter=60)
+      if all(v -> isfinite(v) && abs(v) < 10.0, beta_null)
+         init_full = zeros(Float64, p_full)
+         init_full[1:p0] .= beta_null
+      end
    else
-      # Edge case: no intercept/nuisance columns (null mu = 0.5)
       ll_null = bb_loglik(k, r, n, zeros(Float64, m, 1), [0.0], M)
    end
 
+   beta_full, ll_full, H_full, conv_full = fit_bb_beta(k, r, n, X_full, M; beta_init=init_full, ridge=ridge, maxiter=60)
+   if init_full !== nothing && (!conv_full || ll_full < ll_null - 1e-6)
+      bc, lc, hc, _ = fit_bb_beta(k, r, n, X_full, M; ridge=ridge, maxiter=60)
+      if lc > ll_full
+         beta_full, ll_full, H_full = bc, lc, hc
+      end
+   end
+
    lrt = max(0.0, 2.0 * (ll_full - ll_null))
+
+   # Lun & Smyth (2017) zero-boundary effective residual df for Beta-Binomial deviance
+   d_res_raw = max(0, m - p_full)
+   n_zero_bnd = 0
+   @inbounds for j in 1:m
+      eta = 0.0
+      for c in 1:p_full
+         eta += X_full[j, c] * beta_full[c]
+      end
+      mu = _logistic(eta)
+      if (k[j] < 0.5 && n[j] * mu < 0.5) || (r[j] < 0.5 && n[j] * (1.0 - mu) < 0.5)
+         n_zero_bnd += 1
+      end
+   end
+   d_eff = max(0, d_res_raw - n_zero_bnd)
+   ql_s2 = NaN
+   if d_eff > 0
+      ll_sat = bb_saturated_loglik(k, r, n, M)
+      ql_s2 = max(0.0, 2.0 * (ll_sat - ll_full)) / Float64(d_eff)
+   end
+
    if !isfinite(lrt)
       pval = NaN
    elseif isfinite(df_denom) && df_denom > 0.0
@@ -1196,7 +1528,16 @@ function _test_single_event(ev::GLMEventData,
       end
    end
 
-   return GLMResult(true, psi_a, psi_b, delta_psi, log_odds, se, phi, lrt, df, pval)
+   return GLMResult(true, psi_a, psi_b, delta_psi, log_odds, se, phi, lrt, df, pval), ql_s2, d_eff
+end
+
+function _test_single_event(ev::GLMEventData,
+                            design::DesignSpec,
+                            theta_use::Float64;
+                            df_denom::Float64=Inf,
+                            ridge::Float64=1e-4)::GLMResult
+   res, _, _ = _test_single_event_ql(ev, design, theta_use; df_denom=df_denom, ridge=ridge)
+   return res
 end
 
 # Returns true iff an event is polymorphic (non-constitutive) and carries statistical
@@ -1277,118 +1618,210 @@ function fit_glm_cohort(events::Vector{GLMEventData},
       return results, bh_fdr(pvals), (th_def, 0.0, 0, nothing)
    end
 
-   # Pass 2: Raw Cox-Reid dispersion estimation strictly on polymorphic events
-   # (skipping constitutive/boundary events whose flat likelihood creates artificial phi ~ 0.64 peaks).
-   raw_thetas  = fill(NaN, nev)
-   is_interior = fill(false, nev)
-   samp_vars   = fill(NaN, nev)
-   res_dfs     = zeros(Int, nev)
-   is_poly     = fill(false, nev)
+   # Unshrunk Cox-Reid mode (`--no-shrink`)
+   if !shrink_dispersion
+      raw_thetas  = fill(NaN, nev)
+      is_interior = fill(false, nev)
+      samp_vars   = fill(NaN, nev)
+      res_dfs     = zeros(Int, nev)
+      is_poly     = fill(false, nev)
+
+      Threads.@threads for i in 1:nev
+         ev = events[i]
+         _is_polymorphic_event(ev) || continue
+         is_poly[i] = true
+         mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
+         mats === nothing && continue
+         X_full = mats[1]
+         m = length(ev.valid_idx)
+         d_res = m - size(X_full, 2)
+         d_res > 0 || continue
+         k = Vector{Float64}(undef, m)
+         r = Vector{Float64}(undef, m)
+         n = ev.reads
+         @inbounds for j in 1:m
+            kj = ev.psi[j] * n[j]
+            k[j] = kj; r[j] = n[j] - kj
+         end
+         th, intr, sv = estimate_raw_theta(k, r, n, X_full; ridge=ridge)
+         raw_thetas[i] = th; is_interior[i] = intr; samp_vars[i] = sv; res_dfs[i] = d_res
+      end
+
+      combined_prior = fit_eb_dispersion_prior(raw_thetas, is_interior, samp_vars, res_dfs)
+      prior_mu, prior_var, n_prior = combined_prior
+      Threads.@threads for i in 1:nev
+         ev = events[i]
+         mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
+         if mats === nothing
+            results[i] = _EMPTY_GLM_RESULT; continue
+         end
+         d_res = max(0, length(ev.valid_idx) - size(mats[1], 2))
+         th_use = (is_poly[i] && d_res > 0 && isfinite(raw_thetas[i])) ? raw_thetas[i] : prior_mu
+         df_denom = d_res > 0 ? Float64(d_res) : Inf
+         results[i] = _test_single_event(ev, design, th_use; df_denom=df_denom, ridge=ridge)
+      end
+      pvals = [res.pvalue for res in results]
+      return results, bh_fdr(pvals), (prior_mu, prior_var, n_prior, nothing)
+   end
+
+   # Default mode: Depth-Trended Beta-Binomial Quasi-Likelihood F-Test (BB-QLF) with
+   # Lun & Smyth (2017) zero-boundary effective residual df and one-sided QL under-dispersion guard.
+   is_poly    = fill(false, nev)
+   ln_ns      = fill(0.0, nev)
+   mom_thetas = fill(NaN, nev)
 
    Threads.@threads for i in 1:nev
       ev = events[i]
-      _is_polymorphic_event(ev) || continue
-      is_poly[i] = true
+      poly = _is_polymorphic_event(ev)
+      is_poly[i] = poly
+      m = length(ev.valid_idx)
+      mean_n = m > 0 ? (sum(ev.reads) / Float64(m)) : 1.0
+      ln_ns[i] = log(max(mean_n, 1.0))
+      (poly && mean_n > 2.0) || continue
       mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
       mats === nothing && continue
       X_full = mats[1]
-      m = length(ev.valid_idx)
       d_res = m - size(X_full, 2)
       d_res > 0 || continue
-
       k = Vector{Float64}(undef, m)
       r = Vector{Float64}(undef, m)
       n = ev.reads
       @inbounds for j in 1:m
          kj = ev.psi[j] * n[j]
-         k[j] = kj
-         r[j] = n[j] - kj
+         k[j] = kj; r[j] = n[j] - kj
       end
-      th, intr, sv = estimate_raw_theta(k, r, n, X_full; ridge=ridge)
-      raw_thetas[i]  = th
-      is_interior[i] = intr
-      samp_vars[i]   = sv
-      res_dfs[i]     = d_res
+      mus = fit_binomial_beta(k, r, n, X_full; ridge=ridge)
+      chi2_bin = 0.0
+      @inbounds for j in 1:m
+         var_j = max(n[j] * mus[j] * (1.0 - mus[j]), 1e-12)
+         diff = k[j] - n[j] * mus[j]
+         chi2_bin += (diff * diff) / var_j
+      end
+      s2_bin = chi2_bin / Float64(d_res)
+      if s2_bin > 1.05
+         phi_mom = clamp((s2_bin - 1.0) / (mean_n - 1.0), 1e-5, 0.95)
+         mom_thetas[i] = log((1.0 - phi_mom) / phi_mom)
+      end
    end
 
-   combined_prior = fit_eb_dispersion_prior(raw_thetas, is_interior, samp_vars, res_dfs)
-
-   sp_prior = combined_prior
-   utr_prior = nothing
+   combined_trend = fit_depth_dispersion_trend(ln_ns, mom_thetas)
+   sp_trend = combined_trend
+   utr_trend = nothing
    if stratify_eb
-      sp_th  = Float64[]; sp_int = Bool[]; sp_sv = Float64[]; sp_df = Int[]; n_sp_int = 0
-      u_th   = Float64[]; u_int  = Bool[]; u_sv  = Float64[]; u_df  = Int[]; n_u_int  = 0
+      sp_x = Float64[]; sp_y = Float64[]
+      u_x  = Float64[]; u_y  = Float64[]
       @inbounds for i in 1:nev
-         is_poly[i] || continue
+         (is_poly[i] && isfinite(mom_thetas[i])) || continue
          if _is_utr_event(events[i])
-            push!(u_th, raw_thetas[i]); push!(u_int, is_interior[i])
-            push!(u_sv, samp_vars[i]);  push!(u_df, res_dfs[i])
-            if is_interior[i] && isfinite(raw_thetas[i])
-               n_u_int += 1
-            end
+            push!(u_x, ln_ns[i]); push!(u_y, mom_thetas[i])
          else
-            push!(sp_th, raw_thetas[i]); push!(sp_int, is_interior[i])
-            push!(sp_sv, samp_vars[i]);  push!(sp_df, res_dfs[i])
-            if is_interior[i] && isfinite(raw_thetas[i])
-               n_sp_int += 1
-            end
+            push!(sp_x, ln_ns[i]); push!(sp_y, mom_thetas[i])
          end
       end
-      if n_sp_int >= 20
-         sp_prior = fit_eb_dispersion_prior(sp_th, sp_int, sp_sv, sp_df)
-      end
-      if n_u_int >= 20
-         utr_prior = fit_eb_dispersion_prior(u_th, u_int, u_sv, u_df)
-      end
+      length(sp_y) >= 20 && (sp_trend = fit_depth_dispersion_trend(sp_x, sp_y))
+      length(u_y)  >= 20 && (utr_trend = fit_depth_dispersion_trend(u_x, u_y))
    end
 
-   prior_mu, prior_var, n_prior = sp_prior
-   # Effective prior degrees of freedom from Var(log chi2_d0) ≈ 2 / d0
-   df_prior_sp  = shrink_dispersion ? clamp(2.0 / prior_var, 1.0, 30.0) : 0.0
-   df_prior_utr = utr_prior !== nothing ? (shrink_dispersion ? clamp(2.0 / utr_prior[2], 1.0, 30.0) : 0.0) : df_prior_sp
+   # Pass 2: Parallel nested null & full Beta-Binomial GLM fits at theta_trend(ln_n) + deviance s2
+   raw_res = Vector{GLMResult}(undef, nev)
+   all_s2  = fill(NaN, nev)
+   all_dfs = zeros(Int, nev)
 
-   # Pass 3: EB MAP dispersion shrinkage + LRT/F-test per event in parallel
    Threads.@threads for i in 1:nev
       ev = events[i]
-      mats = _build_event_matrices(design.X, ev.valid_idx, design.test_cols)
-      if mats === nothing
-         results[i] = _EMPTY_GLM_RESULT
-         continue
-      end
-      X_full = mats[1]
-      m = length(ev.valid_idx)
-      d_res = m - size(X_full, 2)
-      has_df = d_res > 0
-
-      if _is_utr_event(ev) && utr_prior !== nothing
-         pmu_s, pvar_s, df_p_s = utr_prior[1], utr_prior[2], df_prior_utr
-      else
-         pmu_s, pvar_s, df_p_s = prior_mu, prior_var, df_prior_sp
-      end
-
-      th_use = pmu_s
-      if is_poly[i] && has_df
-         if shrink_dispersion
-            k = Vector{Float64}(undef, m)
-            r = Vector{Float64}(undef, m)
-            n = ev.reads
-            @inbounds for j in 1:m
-               kj = ev.psi[j] * n[j]
-               k[j] = kj
-               r[j] = n[j] - kj
-            end
-            th_use = estimate_eb_theta(k, r, n, X_full, pmu_s, pvar_s; ridge=ridge)
-         elseif isfinite(raw_thetas[i])
-            th_use = raw_thetas[i]
-         end
-      end
-
-      df_denom = (d_res > 0 || df_p_s > 0.0) ? Float64(max(d_res, 0)) + df_p_s : Inf
-      results[i] = _test_single_event(ev, design, th_use; df_denom=df_denom, ridge=ridge)
+      tr = (_is_utr_event(ev) && utr_trend !== nothing) ? utr_trend : sp_trend
+      th_use = eval_theta(tr, ln_ns[i])
+      res, s2, d_eff = _test_single_event_ql(ev, design, th_use; df_denom=Inf, ridge=ridge)
+      raw_res[i] = res
+      all_s2[i]  = is_poly[i] ? s2 : NaN
+      all_dfs[i] = d_eff
    end
 
-   pvals = [res.pvalue for res in results]
-   fdr = bh_fdr(pvals)
+   # Pass 3: Stratified Smyth EB QL prior + Phipson-Smyth upper-tail outlier-protected F-tests
+   combined_ql = fit_ql_dispersion_prior(ln_ns, all_s2, all_dfs)
+   sp_ql = combined_ql
+   utr_ql = nothing
+   if stratify_eb
+      sp_x = Float64[]; sp_s2 = Float64[]; sp_df = Int[]
+      u_x  = Float64[]; u_s2  = Float64[]; u_df  = Int[]
+      @inbounds for i in 1:nev
+         (is_poly[i] && isfinite(all_s2[i]) && all_s2[i] > 1e-4 && all_dfs[i] > 0) || continue
+         if _is_utr_event(events[i])
+            push!(u_x, ln_ns[i]); push!(u_s2, all_s2[i]); push!(u_df, all_dfs[i])
+         else
+            push!(sp_x, ln_ns[i]); push!(sp_s2, all_s2[i]); push!(sp_df, all_dfs[i])
+         end
+      end
+      length(sp_s2) >= 20 && (sp_ql = fit_ql_dispersion_prior(sp_x, sp_s2, sp_df))
+      length(u_s2)  >= 20 && (utr_ql = fit_ql_dispersion_prior(u_x, u_s2, u_df))
+   end
+
+   Threads.@threads for i in 1:nev
+      res = raw_res[i]
+      if !res.tested || !isfinite(res.lrt) || res.df == 0
+         results[i] = res
+         continue
+      end
+      ql = (_is_utr_event(events[i]) && utr_ql !== nothing) ? utr_ql : sp_ql
+      s0_sq = eval_s0_sq(ql, ln_ns[i])
+      d0 = ql.df_prior
+      s2 = all_s2[i]
+      d_eff = all_dfs[i]
+      s2_post = s0_sq
+      d0_eff = d0
+      if is_poly[i] && d_eff > 0 && isfinite(s2)
+         d_eff_f = Float64(d_eff)
+         if s2 > s0_sq
+            p_var = ccdf(FDist(d_eff_f, d0), s2 / max(s0_sq, 1e-12))
+            if p_var < 0.01
+               d0_eff = d0 * (p_var / 0.01)
+            end
+         end
+         s2_post = max((d0_eff * s0_sq + d_eff_f * s2) / (d0_eff + d_eff_f), s0_sq)
+      end
+      s2_safe = max(s2_post, 1e-12)
+      lrt_ql = res.lrt / s2_safe
+      df_denom = Float64(d_eff) + d0_eff
+      se_ql = isfinite(res.se) ? (res.se * sqrt(s2_safe)) : res.se
+      disp_ql = isfinite(res.dispersion) ? clamp(res.dispersion * s2_safe, 1e-7, 0.999999) : res.dispersion
+      pval = (isfinite(df_denom) && df_denom > 0.0) ?
+             ccdf(FDist(Float64(res.df), df_denom), lrt_ql / Float64(res.df)) :
+             ccdf(Chisq(res.df), lrt_ql)
+      results[i] = GLMResult(true, res.psi_a, res.psi_b, res.delta_psi, res.log_odds,
+                             se_ql, disp_ql, lrt_ql, res.df, pval)
+   end
+
+   # Condition-blind independent filtering of constitutive nodes + optional stratified BH
+   fdr = fill(1.0, nev)
+   sp_idx = Int[]; utr_idx = Int[]
+   @inbounds for i in 1:nev
+      if !results[i].tested || !isfinite(results[i].pvalue)
+         fdr[i] = NaN; continue
+      end
+      is_poly[i] || continue
+      if stratify_eb && _is_utr_event(events[i])
+         push!(utr_idx, i)
+      else
+         push!(sp_idx, i)
+      end
+   end
+   for grp in (sp_idx, utr_idx)
+      isempty(grp) && continue
+      adj = bh_fdr([results[i].pvalue for i in grp])
+      @inbounds for (k_i, idx) in enumerate(grp)
+         fdr[idx] = adj[k_i]
+      end
+   end
+
+   function _summarize_stratum(tr::DispersionTrendPrior, ql::QlDispersionPrior)
+      phi_tr = 1.0 / (1.0 + exp(eval_theta(tr, tr.med_ln_n)))
+      phi_eff = clamp(phi_tr * eval_s0_sq(ql, ql.med_ln_n), 1e-6, 0.999)
+      mu_eff = clamp(log((1.0 - phi_eff) / phi_eff), _THETA_MIN, _THETA_MAX)
+      return (mu_eff, ql.excess_var, ql.n_used)
+   end
+
+   prior_mu, prior_var, n_prior = _summarize_stratum(sp_trend, sp_ql)
+   utr_prior = utr_ql !== nothing ? _summarize_stratum(utr_trend !== nothing ? utr_trend : sp_trend, utr_ql) : nothing
    return results, fdr, (prior_mu, prior_var, n_prior, utr_prior)
 end
 
@@ -1484,11 +1917,11 @@ function process_psi_files_glm(outfile::String,
                                                              ridge=ridge)
    if fixed_phi <= 0.0 && isfinite(pmu)
       prior_phi = 1.0 / (1.0 + exp(pmu))
-      d0_sp = shrink_dispersion ? clamp(2.0 / pvar, 1.0, 30.0) : 0.0
+      d0_sp = shrink_dispersion ? clamp(2.0 * _trigamma_inverse(max(pvar, 1e-4)), 1.0, 20.0) : 0.0
       if utr_prior !== nothing
          umu, uvar, unp = utr_prior
          uphi = 1.0 / (1.0 + exp(umu))
-         d0_u = shrink_dispersion ? clamp(2.0 / uvar, 1.0, 30.0) : 0.0
+         d0_u = shrink_dispersion ? clamp(2.0 * _trigamma_inverse(max(uvar, 1e-4)), 1.0, 20.0) : 0.0
          println(stderr, "Empirical Bayes dispersion prior [Spliced] (from $np events): median phi = $(round(prior_phi, sigdigits=3)), sd(log M) = $(round(sqrt(pvar), digits=3)), d0 = $(round(d0_sp, digits=2))")
          println(stderr, "Empirical Bayes dispersion prior [Tandem UTR] (from $unp events): median phi = $(round(uphi, sigdigits=3)), sd(log M) = $(round(sqrt(uvar), digits=3)), d0 = $(round(d0_u, digits=2))")
       else
