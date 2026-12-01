@@ -553,7 +553,11 @@ function output_circular( io::BufOut, sg::AnySpliceGraph, sgquant::SpliceGraphQu
          write( io, UInt8('-') )
          write_int( io, en )
          write( io, UInt8('\t') )
-         coord_write( io, info[2], sg.nodecoord[st]+sg.nodelen[st]-1, sg.nodecoord[en], tab=true )
+         if info[3] == '-'
+            coord_write( io, info[2], sg.nodecoord[st], sg.nodecoord[en]+sg.nodelen[en]-1, tab=true )
+         else
+            coord_write( io, info[2], sg.nodecoord[st]+sg.nodelen[st]-1, sg.nodecoord[en], tab=true )
+         end
          write( io, UInt8(info[3]), "\tBS\t" )
          write_float( io, psi )
          write( io, UInt8('\t') )

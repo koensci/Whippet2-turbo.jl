@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.2-turbo
+
+Fixes an upstream minus-strand coordinate bug in circular RNA (`--circ`) back-splice junction (`BS`) output (`src/io.jl`) and adds `+`/`-` strand regression tests (`test/runtests.jl`). Maintains full `.jls` index and `.psi.gz` compatibility with `v2.0.0-turbo` and `v2.0.1-turbo`.
+
+### Bug Fixes
+* **Minus-strand circular RNA `BS` coordinates (`src/io.jl`, `output_circular`):** Fixed `output_circular` emitting inner intron-facing exon boundaries (`nodecoord[st] + nodelen[st] - 1` to `nodecoord[en]`) instead of outer back-splice donor/acceptor coordinates (`nodecoord[st]` to `nodecoord[en] + nodelen[en] - 1`) on minus-strand genes (e.g., *circCAMSAP1* and *circFBXW7*). Plus-strand output is unchanged, and minus-strand `BS` rows now emit exact outer donor–acceptor coordinates matching standard circular RNA callers (`CIRCexplorer2`, `CIRI2`, `Langur`).
+* **Regression tests (`test/runtests.jl`):** Added `+` and `-` strand multi-exon (`3-1`) and single-exon (`2-2`) `output_circular` coordinate verification tests.
+
+---
+
 ## v2.0.1-turbo
 
 Hardened edge-case handling across `whippet-index.jl`, `whippet-quant.jl`, and `whippet-delta.jl`, added a 704-line adversarial stress-test suite, and bumped version metadata (`Project.toml`, `bin/VERSION`, `README.md`, `.agents/skills/whippet2-turbo/SKILL.md`). Maintains full `.jls` index and `.psi.gz` compatibility with `v2.0.0-turbo`.

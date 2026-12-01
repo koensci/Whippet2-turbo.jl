@@ -813,6 +813,58 @@ IIIIIIIIIIII
          @test row1[2] == "1" && parse(Float64, row1[6]) == 0.0 && startswith(row1[12], "1-2-3:")
          @test row2[2] == "2" && parse(Float64, row2[6]) == 0.0 && startswith(row2[12], "2-3:")
          @test row3[2] == "3" && parse(Float64, row3[6]) == 1.0 && startswith(row3[12], "3:")
+
+         # Regression test for minus-strand circular RNA BS outer donor/acceptor coordinates:
+         # On '+' strand, node 3 (downstream) is at 300..399 and node 1 (upstream) is at 100..199 -> outer BSJ 399-100.
+         # On '-' strand, node 1 (5' upstream) is at 300..399 and node 3 (3' downstream) is at 100..199 -> outer BSJ 100-399
+         # (NOT inner intron-facing 199-300).
+         circ_pos_sg = SpliceGraph{2}(
+            CoordInt[1, 101, 201],
+            CoordInt[100, 200, 300],
+            CoordInt[100, 100, 100],
+            EdgeType[EDGETYPE_SL, EDGETYPE_SL, EDGETYPE_SL, EDGETYPE_RS],
+            DNAMer{2}[DNAMer("AA") for _ in 1:4],
+            DNAMer{2}[DNAMer("AA") for _ in 1:4],
+            BitSet[BitSet([1, 2, 3])],
+            String["tx1"],
+            ExpectedGC[zeros(Float16, 21)],
+            LongSequence{DNAAlphabet{4}}("A"^300),
+         )
+         circ_pos_q = SpliceGraphQuant{SGAlignSingle, DefaultCounter}(circ_pos_sg)
+         circ_pos_q.circ[(NodeInt(3), NodeInt(1))] = DefaultCounter(20.0)
+         circ_pos_q.circ[(NodeInt(2), NodeInt(2))] = DefaultCounter(10.0)
+         cpos_buf = IOBuffer(read=true, write=true)
+         cpos_bs = BufferedOutputStream(cpos_buf)
+         output_circular(cpos_bs, circ_pos_sg, circ_pos_q, ("CIRC_POS", "chr1", '+'))
+         flush(cpos_bs)
+         seek(cpos_buf, 0)
+         cpos_map = Dict(split(l, '\t')[2] => split(l, '\t')[3] for l in eachline(cpos_buf))
+         @test cpos_map["3-1"] == "chr1:399-100"
+         @test cpos_map["2-2"] == "chr1:299-200"
+
+         circ_neg_sg = SpliceGraph{2}(
+            CoordInt[1, 101, 201],
+            CoordInt[300, 200, 100],
+            CoordInt[100, 100, 100],
+            EdgeType[EDGETYPE_SL, EDGETYPE_SL, EDGETYPE_SL, EDGETYPE_RS],
+            DNAMer{2}[DNAMer("AA") for _ in 1:4],
+            DNAMer{2}[DNAMer("AA") for _ in 1:4],
+            BitSet[BitSet([1, 2, 3])],
+            String["tx1"],
+            ExpectedGC[zeros(Float16, 21)],
+            LongSequence{DNAAlphabet{4}}("A"^300),
+         )
+         circ_neg_q = SpliceGraphQuant{SGAlignSingle, DefaultCounter}(circ_neg_sg)
+         circ_neg_q.circ[(NodeInt(3), NodeInt(1))] = DefaultCounter(20.0)
+         circ_neg_q.circ[(NodeInt(2), NodeInt(2))] = DefaultCounter(10.0)
+         cneg_buf = IOBuffer(read=true, write=true)
+         cneg_bs = BufferedOutputStream(cneg_buf)
+         output_circular(cneg_bs, circ_neg_sg, circ_neg_q, ("CIRC_NEG", "chr9", '-'))
+         flush(cneg_bs)
+         seek(cneg_buf, 0)
+         cneg_map = Dict(split(l, '\t')[2] => split(l, '\t')[3] for l in eachline(cneg_buf))
+         @test cneg_map["3-1"] == "chr9:100-399"
+         @test cneg_map["2-2"] == "chr9:200-299"
       end
 
       @testset "Diff and Delta" begin
